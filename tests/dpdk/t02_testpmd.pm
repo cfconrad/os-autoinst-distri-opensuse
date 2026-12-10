@@ -34,7 +34,7 @@ sub run {
     }
 
     $self->barrier_wait('wait_2');
-    if (get_var('DPDK_HOST') eq 3) {
+    if (get_var('DPDK_HOST') eq 2) {
         $self->run_test_shell_script($script, $cmd_tx);
     } else {
         $self->run_test_shell_script($script, $cmd_fwd);

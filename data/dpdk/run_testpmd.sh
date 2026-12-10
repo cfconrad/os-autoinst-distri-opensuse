@@ -116,6 +116,7 @@ dpdk-devbind.py -s
 echo ""
 echo "Running dpdk-testpmd and checking for traffic..."
 # Determine available cores
+echo "Available cores: $(nproc)"
 CORE_COUNT=$(nproc)
 if [ "$CORE_COUNT" -gt 2 ]; then
     CORES="1-2"
@@ -124,7 +125,7 @@ else
 fi
 
 read -ra PCI_PORTS <<< "$INTEL_DEVS"
-dpdk_cmd=(dpdk-testpmd -l "$CORES" ${PCI_PORTS[@]/#/-a } -- -i)
+dpdk_cmd=(dpdk-testpmd -l "$CORES" ${PCI_PORTS[@]/#/-a } -- -i --rxd=4096 --txd=4096 --total-num-mbufs=32768)
 echo ">>> $(date  '+%Y-%m-%d %H:%M:%S')"
 echo ">>> ${dpdk_cmd[@]}"
 
