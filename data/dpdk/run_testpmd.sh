@@ -7,6 +7,17 @@ LOGFILE=/tmp/testpmd_output.log
 THRESHOLD_TX=1
 THRESHOLD_RX=1
 
+# Timing (seconds, relative to the start of dpdk-testpmd).
+# Forwarders are forwarding after ~FWD_START_DELAY+3s and stop after
+# ~FWD_START_DELAY+3+FWD_RUN_TIME. The sender starts transmitting after
+# ~TX_START_DELAY+5s and stops TX_DRAIN_TIME later. Keep
+#   TX_START_DELAY >> FWD_START_DELAY (barrier/setup jitter between hosts)
+#   TX_START_DELAY + 5 + TX_DRAIN_TIME << FWD_START_DELAY + 3 + FWD_RUN_TIME
+FWD_START_DELAY=5
+FWD_RUN_TIME=60
+TX_START_DELAY=35
+TX_DRAIN_TIME=5
+
 while [[ $# -gt 0 ]]; do
   case $1 in
     -y|--non-interactive)
@@ -118,36 +129,52 @@ echo "Running dpdk-testpmd and checking for traffic..."
 # Determine available cores
 echo "Available cores: $(nproc)"
 CORE_COUNT=$(nproc)
-if [ "$CORE_COUNT" -gt 2 ]; then
+# One main lcore plus one forwarding lcore per stream (port0->1, port1->0).
+# Core 0 is left to the kernel and the test console.
+if [ "$CORE_COUNT" -ge 4 ]; then
+    CORES="1-3"
+    NB_CORES=2
+elif [ "$CORE_COUNT" -gt 2 ]; then
     CORES="1-2"
+    NB_CORES=1
 else
     CORES="0"
+    NB_CORES=1
 fi
 
 read -ra PCI_PORTS <<< "$INTEL_DEVS"
-dpdk_cmd=(dpdk-testpmd -l "$CORES" ${PCI_PORTS[@]/#/-a } -- -i --rxd=4096 --txd=4096 --total-num-mbufs=32768)
+dpdk_cmd=(dpdk-testpmd -l "$CORES" ${PCI_PORTS[@]/#/-a } -- -i
+          --nb-cores="$NB_CORES" --rxd=4096 --txd=4096 --total-num-mbufs=32768)
 echo ">>> $(date  '+%Y-%m-%d %H:%M:%S')"
 echo ">>> ${dpdk_cmd[@]}"
 
 read -ra PCI_PORTS <<< "$INTEL_DEVS"
 if [ $MODE == 'fwd' ]; then
 
+  # Forwarders start forwarding as early as possible and keep running well
+  # beyond the moment the sender stops, so that no packet reaches a port
+  # before forwarding is active. Commands are queued in the pipe until
+  # testpmd has finished its initialisation.
   (
-    sleep 15;
+    sleep $FWD_START_DELAY;
     echo 'set link-up port 0'
     sleep 1;
     echo 'set link-up port 1'
     sleep 1;
     echo 'show port info all'
-    sleep 3;
+    sleep 1;
     echo 'start';
-    sleep 30;
+    sleep $FWD_RUN_TIME;
+    echo 'stop';
     echo 'quit'
   ) | "${dpdk_cmd[@]}" >$LOGFILE 2>&1
 
 else
 
-  ( sleep 20;
+  # The sender waits clearly longer than the forwarders need to become
+  # ready. After sending it keeps receiving for a while, so the TX rings
+  # drain and the packets coming back through the loop are counted.
+  ( sleep $TX_START_DELAY;
     echo 'set link-up port 0'
     sleep 1;
     echo 'set link-up port 1'
@@ -156,6 +183,8 @@ else
     sleep 3;
     echo 'set fwd rxonly';
     echo 'start tx_first 10000';
+    sleep $TX_DRAIN_TIME;
+    echo 'stop';
     echo 'quit'
   ) | "${dpdk_cmd[@]}" >$LOGFILE 2>&1
 
